@@ -5,7 +5,9 @@ using System.Runtime.CompilerServices;
 using TMPro;
 using Unity.VisualScripting;
 using UnityEditor;
+using UnityEditor.PackageManager;
 using UnityEditor.PackageManager.UI;
+using UnityEditor.Rendering;
 using UnityEditor.Search.Providers;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -30,7 +32,7 @@ public class RotateSides : MonoBehaviour
         updater = GetComponent<UpdatePieces>();
     }
 
-    private string bitString(UInt64 num)
+    private string bitString(UInt64 num, bool log = false)
     {
         string str = "";
         for (int i = 0; i < 64; i++)
@@ -40,10 +42,14 @@ public class RotateSides : MonoBehaviour
 
         // since there are 8 pieces with 5 bits to identify them, the total number of bits is 40
         string r_str = "";
-        for(int i = 40; i >= 0; i--)
+        for(int i = 39; i >= 0; i--)
         {
             r_str += str[i];
+            if (i % 5 == 0) r_str += " ";
         }
+
+        if(log)
+            Debug.Log(r_str);
 
         return r_str;
     }
@@ -75,33 +81,103 @@ public class RotateSides : MonoBehaviour
         }
     }
 
-    readonly UInt64 up_mask =      0b0000000000000000000000001111111111111111111100000000000000000000;
-    readonly UInt64 U_shift_mask = 0b0000000000000000000000000000000000000000000011111000000000000000;
+    //                                                                end    1    2    3    4    5    6    7    8
+    readonly static UInt64 UBL_position_mask = 0b0000000000000000000000001111100000000000000000000000000000000000;
+    readonly static UInt64 UBR_position_mask = 0b0000000000000000000000000000011111000000000000000000000000000000;
+    readonly static UInt64 UFR_position_mask = 0b0000000000000000000000000000000000111110000000000000000000000000;
+    readonly static UInt64 UFL_position_mask = 0b0000000000000000000000000000000000000001111100000000000000000000;
+    readonly static UInt64 DBL_position_mask = 0b0000000000000000000000000000000000000000000011111000000000000000;
+    readonly static UInt64 DBR_position_mask = 0b0000000000000000000000000000000000000000000000000111110000000000;
+    readonly static UInt64 DFR_position_mask = 0b0000000000000000000000000000000000000000000000000000001111100000;
+    readonly static UInt64 DFL_position_mask = 0b0000000000000000000000000000000000000000000000000000000000011111;
+
+    readonly static UInt64 rotation_mask =     0b0000000000000000000000001100011000110001100011000110001100011000;
+
+
+
+    readonly static List<UInt64> left_positions = new List<UInt64>  { UBL_position_mask, DBL_position_mask, DFL_position_mask, UFL_position_mask };
+    readonly static List<UInt64> right_positions = new List<UInt64> { UBR_position_mask, UFR_position_mask, DFR_position_mask, DBR_position_mask };
+    readonly static List<UInt64> up_positions =   new List<UInt64>  { UBL_position_mask, UBR_position_mask, UFR_position_mask, UFL_position_mask };
+    readonly static List<UInt64> down_positions = new List<UInt64>  { DBL_position_mask, DBR_position_mask, DFR_position_mask, DFL_position_mask };
+    readonly static List<UInt64> front_positions = new List<UInt64> { UFL_position_mask, UFR_position_mask, DFR_position_mask, DFL_position_mask };
+    readonly static List<UInt64> back_positions = new List<UInt64>  { UBL_position_mask, DBL_position_mask, DBR_position_mask, UBR_position_mask };
+
     private void Up()
     {
-        UInt64 up = permutation & up_mask;
-        up = up >> 5;
-        UInt64 swap = up & U_shift_mask;
-        swap = swap << 20;
-        up = (up&up_mask) | swap;
-
-        permutation = (permutation&~up_mask) | up;
-
-        updater.updateCube(permutation);
+        rotate(up_positions, new int[] { -5, -5, -5, 15 });
     }
 
-    readonly UInt64 UPrime_shift_mask = 0b0000000000000000000111110000000000000000000000000000000000000000;
     private void UpPrime()
     {
-        UInt64 up = permutation & up_mask;
-        up = up << 5;
-        UInt64 swap = up & UPrime_shift_mask;
-        swap = swap >> 20;
-        up = up | swap;
+        rotate(up_positions, new int[] { -15, 5, 5, 5 });
+    }
 
-        permutation = (permutation & ~up_mask) | up;
+    private void Down()
+    {
+        rotate(down_positions, new int[] { -15, 5, 5, 5 });
+    }
+
+    private void DownPrime()
+    {
+        rotate(down_positions, new int[] { -5,-5,-5,15 });
+    }
+
+    private void Left()
+    {
+        rotate(left_positions, new int[] { -20, -15, 20, 15 }, 1);
+    }
+
+    private void rotate(List<UInt64> position_masks, int[] shifts, int side_rotation = 0)
+    {
+        UInt64 pos1, pos2, pos3, pos4;
+
+        pos1 = (permutation & position_masks[0]);
+        pos2 = (permutation & position_masks[1]);
+        pos3 = (permutation & position_masks[2]);
+        pos4 = (permutation & position_masks[3]);
+
+        pos1 = shift(pos1, shifts[0]);
+        pos2 = shift(pos2, shifts[1]);
+        pos3 = shift(pos3, shifts[2]);
+        pos4 = shift(pos4, shifts[3]);
+
+        UInt64 current = pos1 | pos2 | pos3 | pos4;
+
+        UInt64 rotations = current & rotation_mask;
+
+        rotations = side_rotation switch
+        {
+            0 => (rotations << 1) | (rotations >> 1),
+            1 => rotations ^ ((~rotations & rotation_mask) >> 1),
+            2 => rotations ^ ((~rotations & rotation_mask) << 1),
+            _ => rotations
+        };
+
+        UInt64 pieces_mask = position_masks[0] |
+                             position_masks[1] |
+                             position_masks[2] |
+                             position_masks[3];
+
+        UInt64 masked_rotations = (rotations & rotation_mask)&pieces_mask;
+
+
+        UInt64 masked_positions = current & ~(rotation_mask & pieces_mask);
+
+
+        UInt64 shifted_layer = masked_positions | masked_rotations;
+
+
+        permutation = (permutation & ~pieces_mask) | shifted_layer;
+
 
         updater.updateCube(permutation);
+
+    }
+
+    //positive = left : negative = right
+    UInt64 shift(UInt64 num, int shift)
+    {
+        return shift > 0 ? num << shift : num >> -shift;
     }
 
     #region buttons
@@ -115,9 +191,9 @@ public class RotateSides : MonoBehaviour
         GUILayout.BeginArea(screen, "Test");
 
         newHorizontalSection("R");
-        newHorizontalSection("L");
+        newHorizontalSection("L", Left);
         newHorizontalSection("U", Up, UpPrime);
-        newHorizontalSection("D");
+        newHorizontalSection("D", Down, DownPrime);
         newHorizontalSection("F");
         newHorizontalSection("B");
 

@@ -13,15 +13,17 @@ public class UpdatePieces : MonoBehaviour
         }
     }
 
-    UInt64 cubey_mask = 0b0000000000000000000000001111100000000000000000000000000000000000;
+    UInt64 cubey_mask = 0b0000000000000000000000000000000000000000000000000000000000011111;
     public void updateCube(UInt64 permutation)
     {
         UInt64 current_permutation = permutation;
 
-        foreach (var piece in GetComponentsInChildren<TileColour>())
+        var pieces = GetComponentsInChildren<TileColour>();
+
+        for(int i = 7; i >= 0; i--)
         {
-            piece.updateColours((byte)((current_permutation & cubey_mask)>>35));
-            current_permutation = current_permutation << 5;
+            pieces[i].updateColours((byte)((current_permutation & cubey_mask)));
+            current_permutation = current_permutation >> 5;
         }
     }
 }
